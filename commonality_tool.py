@@ -460,6 +460,116 @@ with st.expander("View Heatmap Data"):
         pivot,
         use_container_width=True
     )
+
+if station_type != "All":
+    station_display = station_type
+else:
+    station_display = "All"
+
+st.subheader(
+    f"B868L / B868R Hourly SN Trend | Station Type: {station_display}"
+)
+
+trend_data = data.copy()
+
+# Ensure datetime
+trend_data["Start Time"] = pd.to_datetime(
+    trend_data["Start Time"],
+    errors="coerce"
+)
+
+# Filter products
+trend_data = trend_data[
+    trend_data["Product Code"].isin(
+        ["B868L", "B868R"]
+    )
+]
+
+if len(trend_data) > 0:
+
+    start_time = trend_data["Start Time"].min()
+    end_time = trend_data["Start Time"].max()
+
+    chart_title = (
+        f"B868 Retest "
+        f"({start_time.strftime('%m/%d %H:%M')} - "
+        f"{end_time.strftime('%m/%d %H:%M')})"
+    )
+
+    # Hour bucket
+    trend_data["Hour"] = (
+        trend_data["Start Time"]
+        .dt.floor("h")
+    )
+
+    # Count unique SNs
+    hourly = (
+        trend_data.groupby(
+            ["Hour", "Product Code"]
+        )["Serial Number"]
+        .nunique()
+        .reset_index(name="Count")
+    )
+
+    # Format X-Axis
+    hourly["Hour_Label"] = (
+        hourly["Hour"]
+        .dt.strftime("%m/%d %H:%M")
+    )
+
+    fig_hourly = px.bar(
+        hourly,
+        x="Hour_Label",
+        y="Count",
+        color="Product Code",
+        barmode="stack",
+        text="Count",
+        title=chart_title,
+        color_discrete_map={
+            "B868L": "#00B5E2",
+            "B868R": "#F4C28B"
+        }
+    )
+
+    fig_hourly.update_layout(
+        xaxis_title="Hour",
+        yaxis_title="SN Count",
+        height=650,
+        legend_title="Product"
+    )
+
+    fig_hourly.update_xaxes(
+        tickangle=-90
+    )
+
+    st.plotly_chart(
+        fig_hourly,
+        use_container_width=True
+    )
+
+    # Summary Table
+    st.write("Hourly Data")
+
+    pivot_hourly = (
+        hourly.pivot_table(
+            index="Hour_Label",
+            columns="Product Code",
+            values="Count",
+            fill_value=0
+        )
+        .reset_index()
+    )
+
+    st.dataframe(
+        pivot_hourly,
+        use_container_width=True
+    )
+
+else:
+
+    st.info(
+        "No B868L / B868R data found in uploaded CSV."
+    )
 # -------------------------
 # Export Excel
 # -------------------------
