@@ -467,7 +467,7 @@ else:
     station_display = "All"
 
 st.subheader(
-    f"B868L / B868R Hourly SN Trend | Station Type: {station_display}"
+    f"Left / Right Hourly Retest SN Trend | Station Name: {station_display}"
 )
 
 trend_data = data.copy()
