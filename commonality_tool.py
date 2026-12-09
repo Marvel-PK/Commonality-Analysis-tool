@@ -210,16 +210,26 @@ st.dataframe(pareto, use_container_width=True)
 
 fig = px.bar(
     pareto.head(20),
-    x="Count",
-    y="Retest Symptoms",
-    orientation="h",
+    x="Retest Symptoms",
+    y="Count",
+    text="Count",
     title="Top Retest Symptoms"
 )
+fig.update_layout(
+    xaxis_title="Retest Symptoms",
+    yaxis_title="Count",
+    height=700
+)
 
+fig.update_xaxes(
+    tickangle=-45
+)
 st.plotly_chart(
     fig,
     use_container_width=True
 )
+
+
 # -------------------------
 # Station ID Commonality
 # -------------------------
@@ -260,6 +270,48 @@ fig_station = px.bar(
 
 st.plotly_chart(
     fig_station,
+    use_container_width=True
+)
+
+# =====================================================
+# Retest Symptom Trend by Date
+# =====================================================
+
+st.subheader("Retest Symptom Trend by Date")
+
+trend_symptom = st.selectbox(
+    "Select Retest Symptom",
+    sorted(
+        data["Retest Symptoms"].unique()
+    ),
+    key="symptom_trend"
+)
+
+trend_df = data[
+    data["Retest Symptoms"] == trend_symptom
+].copy()
+
+trend_df["Date"] = pd.to_datetime(
+    trend_df["Start Time"],
+    errors="coerce"
+).dt.date
+
+daily_trend = (
+    trend_df.groupby("Date")
+    .size()
+    .reset_index(name="Count")
+)
+
+fig_trend = px.line(
+    daily_trend,
+    x="Date",
+    y="Count",
+    markers=True,
+    title=f"Trend - {trend_symptom}"
+)
+
+st.plotly_chart(
+    fig_trend,
     use_container_width=True
 )
 # -------------------------
@@ -474,6 +526,100 @@ selected_trend_symptoms = st.multiselect(
     default=["ALL"],
     key="trend_symptoms"
 )
+
+# =====================================================
+# Shift Comparison Dashboard
+# =====================================================
+
+st.subheader("Shift Comparison Dashboard")
+
+shift_data = data.copy()
+
+shift_data["Start Time"] = pd.to_datetime(
+    shift_data["Start Time"],
+    errors="coerce"
+)
+
+def get_shift(dt):
+
+    if pd.isna(dt):
+        return "Unknown"
+
+    hour = dt.hour
+
+    if 7 <= hour < 15:
+        return "A Shift"
+
+    elif 15 <= hour < 23:
+        return "B Shift"
+
+    else:
+        return "C Shift"
+
+shift_data["Shift"] = (
+    shift_data["Start Time"]
+    .apply(get_shift)
+)
+
+# Shift Total
+
+shift_summary = (
+    shift_data.groupby("Shift")
+    .size()
+    .reset_index(name="Count")
+)
+
+fig_shift = px.bar(
+    shift_summary,
+    x="Shift",
+    y="Count",
+    text="Count",
+    color="Shift",
+    title="Shift Summary"
+)
+
+st.plotly_chart(
+    fig_shift,
+    use_container_width=True
+)
+
+# Shift vs Symptom
+
+st.subheader("Shift vs Symptom")
+
+shift_symptom = (
+    shift_data.groupby(
+        ["Retest Symptoms", "Shift"]
+    )
+    .size()
+    .reset_index(name="Count")
+)
+
+pivot_shift = shift_symptom.pivot_table(
+    index="Retest Symptoms",
+    columns="Shift",
+    values="Count",
+    aggfunc="sum",
+    fill_value=0
+)
+
+fig_shift_heatmap = px.imshow(
+    pivot_shift,
+    text_auto=True,
+    color_continuous_scale="Blues",
+    aspect="auto"
+)
+
+st.plotly_chart(
+    fig_shift_heatmap,
+    use_container_width=True
+)
+
+with st.expander("View Shift vs Symptom Data"):
+    st.dataframe(
+        pivot_shift,
+        use_container_width=True
+    )
 # =====================================================
 # Left / Right Hourly Retest SN Trend
 # =====================================================
