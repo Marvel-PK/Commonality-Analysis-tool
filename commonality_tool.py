@@ -460,6 +460,23 @@ with st.expander("View Heatmap Data"):
         pivot,
         use_container_width=True
     )
+# --------------------------------------
+# Trend Symptom Filter
+# --------------------------------------
+
+trend_symptom_options = ["ALL"] + sorted(
+    data["Retest Symptoms"].unique()
+)
+
+selected_trend_symptoms = st.multiselect(
+    "Select Retest Symptom for Trend Chart",
+    trend_symptom_options,
+    default=["ALL"],
+    key="trend_symptoms"
+)
+# =====================================================
+# Left / Right Hourly Retest SN Trend
+# =====================================================
 
 if station_type != "All":
     station_display = station_type
@@ -469,16 +486,51 @@ else:
 st.subheader(
     f"Left / Right Hourly Retest SN Trend | Station Name: {station_display}"
 )
+#if "ALL" in selected_trend_symptoms:
+
+    #st.info(
+        #f"Showing ALL Retest Symptoms "
+        #f"({data['Retest Symptoms'].nunique()} types)"
+    #)
+
+#else:
+
+    #st.info(
+        #f"Trend Chart Based On "
+        #f"{len(selected_trend_symptoms)} Selected Symptoms"
+    #)
+
+    #st.write(
+        #", ".join(selected_trend_symptoms)
+    #)
 
 trend_data = data.copy()
 
+# --------------------------------------
+# Trend Symptom Filter
+# --------------------------------------
+
+if "ALL" not in selected_trend_symptoms:
+
+    trend_data = trend_data[
+        trend_data["Retest Symptoms"].isin(
+            selected_trend_symptoms
+        )
+    ]
+
+# --------------------------------------
 # Ensure datetime
+# --------------------------------------
+
 trend_data["Start Time"] = pd.to_datetime(
     trend_data["Start Time"],
     errors="coerce"
 )
 
-# Filter products
+# --------------------------------------
+# Product Filter
+# --------------------------------------
+
 trend_data = trend_data[
     trend_data["Product Code"].isin(
         ["B868L", "B868R"]
@@ -496,13 +548,41 @@ if len(trend_data) > 0:
         f"{end_time.strftime('%m/%d %H:%M')})"
     )
 
-    # Hour bucket
+    # --------------------------------------
+    # Hour Bucket
+    # --------------------------------------
+
     trend_data["Hour"] = (
         trend_data["Start Time"]
         .dt.floor("h")
     )
 
-    # Count unique SNs
+    # --------------------------------------
+    # Shift Logic
+    # --------------------------------------
+
+    def get_shift(dt):
+
+        hour = dt.hour
+
+        if 7 <= hour < 15:
+            return "A Shift"
+
+        elif 15 <= hour < 23:
+            return "B Shift"
+
+        else:
+            return "C Shift"
+
+    trend_data["Shift"] = (
+        trend_data["Hour"]
+        .apply(get_shift)
+    )
+
+    # --------------------------------------
+    # Hourly SN Count
+    # --------------------------------------
+
     hourly = (
         trend_data.groupby(
             ["Hour", "Product Code"]
@@ -511,35 +591,248 @@ if len(trend_data) > 0:
         .reset_index(name="Count")
     )
 
-    # Format X-Axis
+    # --------------------------------------
+    # Create ALL Hours
+    # --------------------------------------
+
+    all_hours = pd.date_range(
+        start=trend_data["Hour"].min(),
+        end=trend_data["Hour"].max(),
+        freq="h"
+    )
+
+    full_index = pd.MultiIndex.from_product(
+        [
+            all_hours,
+            ["B868L", "B868R"]
+        ],
+        names=["Hour", "Product Code"]
+    )
+
+    hourly = (
+        hourly
+        .set_index(
+            ["Hour", "Product Code"]
+        )
+        .reindex(
+            full_index,
+            fill_value=0
+        )
+        .reset_index()
+    )
+
+    # --------------------------------------
+    # X Axis Label
+    # --------------------------------------
+
     hourly["Hour_Label"] = (
         hourly["Hour"]
         .dt.strftime("%m/%d %H:%M")
     )
+
+    # --------------------------------------
+    # Total Count
+    # --------------------------------------
+
+    total_hourly = (
+        hourly.groupby("Hour_Label")["Count"]
+        .sum()
+        .reset_index(name="Total")
+    )
+
+    # --------------------------------------
+    # Plotly Bar Chart
+    # --------------------------------------
 
     fig_hourly = px.bar(
         hourly,
         x="Hour_Label",
         y="Count",
         color="Product Code",
-        barmode="stack",
         text="Count",
+        barmode="stack",
         title=chart_title,
         color_discrete_map={
-            "B868L": "#00B5E2",
-            "B868R": "#F4C28B"
+            "B868L": "#F6C840",
+            "B868R": "#4D9AEC"
         }
     )
 
-    fig_hourly.update_layout(
-        xaxis_title="Hour",
-        yaxis_title="SN Count",
-        height=650,
-        legend_title="Product"
+    # --------------------------------------
+    # Total Count Above Bar
+    # --------------------------------------
+
+    for _, row in total_hourly.iterrows():
+
+        fig_hourly.add_annotation(
+            x=row["Hour_Label"],
+            y=row["Total"],
+            text=f"<b>{int(row['Total'])}</b>",
+            showarrow=False,
+            yshift=22,
+            font=dict(
+                color="blue",
+                size=14
+            )
+        )
+
+    # --------------------------------------
+    # Shift Data
+    # --------------------------------------
+
+    shift_df = pd.DataFrame()
+
+    shift_df["Hour"] = (
+        hourly["Hour"]
+        .drop_duplicates()
+        .sort_values()
+        .reset_index(drop=True)
     )
 
+    shift_df["Hour_Label"] = (
+        shift_df["Hour"]
+        .dt.strftime("%m/%d %H:%M")
+    )
+
+    shift_df["Shift"] = (
+        shift_df["Hour"]
+        .apply(get_shift)
+    )
+
+    # --------------------------------------
+    # Draw Shift Boxes
+    # --------------------------------------
+
+    start_idx = 0
+
+    for i in range(
+        1,
+        len(shift_df) + 1
+    ):
+
+        shift_changed = (
+            i == len(shift_df)
+            or
+            shift_df.iloc[i]["Shift"]
+            != shift_df.iloc[start_idx]["Shift"]
+        )
+
+        if shift_changed:
+
+            shift_name = (
+                shift_df.iloc[start_idx]["Shift"]
+            )
+
+            x0 = (
+                shift_df.iloc[start_idx]["Hour_Label"]
+            )
+
+            x1 = (
+                shift_df.iloc[i - 1]["Hour_Label"]
+            )
+
+            # Create category positions
+            hour_labels = shift_df["Hour_Label"].tolist()
+
+            x0_pos = hour_labels.index(x0) - 0.4
+            x1_pos = hour_labels.index(x1) + 0.4
+
+            fig_hourly.add_shape(
+                type="rect",
+                xref="x",
+                yref="paper",
+                x0=x0_pos,
+                x1=x1_pos,
+                y0=0,
+                y1=1,
+                line=dict(
+                    color="black",
+                    width=1
+                ),
+                fillcolor="rgba(255,0,0,0.02)",
+                layer="below"
+            )
+
+            center_pos = (
+                shift_df.iloc[
+                    (start_idx + i - 1) // 2
+                ]["Hour_Label"]
+            )
+
+            # Calculate total only within this specific shift box
+
+            shift_start_hour = (
+                shift_df.iloc[start_idx]["Hour"]
+            )
+
+            shift_end_hour = (
+                shift_df.iloc[i - 1]["Hour"]
+            )
+
+            shift_total = (
+                trend_data[
+                    (trend_data["Hour"] >= shift_start_hour)
+                    &
+                    (trend_data["Hour"] <= shift_end_hour)
+                ]["Serial Number"]
+                .nunique()
+            )
+
+            shift_date = (
+                shift_start_hour.strftime("%m/%d")
+            )
+
+            fig_hourly.add_annotation(
+                x=center_pos,
+                y=1.08,
+                yref="paper",
+                text=(
+                    f"<b>{shift_name}</b>"
+                    f" | {shift_date}"
+                    f" | Total={shift_total}"
+                ),
+                showarrow=False,
+                #bgcolor="rgba(255,255,255,0.8)",               #to add the box inside the name 
+                #bordercolor="blue",
+                #borderwidth=1,
+                font=dict(
+                    size=16,
+                    color="blue"
+                )
+            )
+
+            start_idx = i
+
+    # --------------------------------------
+    # Layout
+    # --------------------------------------
+
+    fig_hourly.update_layout(
+        height=850,
+        xaxis_title="Hour",
+        yaxis_title="SN Count",
+        legend_title="Product",
+        bargap=0.35,
+        margin=dict(
+            t=120,
+            l=50,
+            r=50,
+            b=120
+        )
+    )
+
+    # --------------------------------------
+    # Force all Hour Labels
+    # --------------------------------------
+
     fig_hourly.update_xaxes(
-        tickangle=-90
+        type="category",
+        tickmode="array",
+        tickvals=hourly["Hour_Label"].unique().tolist(),
+        ticktext=hourly["Hour_Label"].unique().tolist(),
+        tickangle=-90,
+        categoryorder="array",
+        categoryarray=hourly["Hour_Label"].unique().tolist()
     )
 
     st.plotly_chart(
@@ -547,8 +840,10 @@ if len(trend_data) > 0:
         use_container_width=True
     )
 
-    # Summary Table
-    st.write("Hourly Data")
+    # --------------------------------------
+    # Hourly Data Table #i only disble this table 
+    # --------------------------------------
+with st.expander("View Hourly Data"):
 
     pivot_hourly = (
         hourly.pivot_table(
@@ -563,12 +858,6 @@ if len(trend_data) > 0:
     st.dataframe(
         pivot_hourly,
         use_container_width=True
-    )
-
-else:
-
-    st.info(
-        "No B868L / B868R data found in uploaded CSV."
     )
 # -------------------------
 # Export Excel
